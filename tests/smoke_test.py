@@ -764,6 +764,57 @@ with TestClient(app, base_url="http://testserver") as c:
     with m.SessionLocal() as db:
         assert db.query(m.ImportBatch).count() == 0 and db.query(m.ImportedEvent).count() == 4, "erledigte Datei wird gelöscht"
     assert c.get("/events/batch/1").status_code == 404
+    # Zeilen in der Vorschau bearbeiten (Batch 1 ist schon abgearbeitet; neue Datei)
+    EDIT = ("Titel;Datum;Beginn;Ende;Ort;Gruppen;Erinnerung;Rückmeldung;ID\r\n"
+            "Kaputter Termin;irgendwann;19:00;;Gerätehaus;Gibtsnicht;;vielleicht;ed-1\r\n"
+            "Nachtübung;20.03.2027;22:00;01:00;;;;;ed-2\r\n"
+            "Doppelt;21.03.2027;19:00;20:00;;;;;ed-3\r\n")
+    prev_ed = c.post("/tenants/1/events/upload", data={"csrf": tok}, files={"file": ("edit.csv", EDIT.encode())})
+    bid_ed = int(str(prev_ed.url).rstrip("/").rsplit("/", 1)[1])
+    assert "Korrigieren</a>" in prev_ed.text and prev_ed.text.count("Bearbeiten</a>") == 2 and "2 Termine in DIVERA anlegen" in prev_ed.text
+    form_ed = c.get(f"/events/batch/{bid_ed}/row/2").text
+    assert "Noch fehlerhaft" in form_ed and "<code>irgendwann</code>" in form_ed and 'name="start" value="19:00"' in form_ed
+    assert "Gibtsnicht" in form_ed and "<code>vielleicht</code>" in form_ed and 'value="ed-1"' in form_ed and 'value="Gerätehaus"' in form_ed
+    night = c.get(f"/events/batch/{bid_ed}/row/3").text
+    assert 'name="date" value="2027-03-20"' in night and 'name="end" value="01:00"' in night and 'name="enddate" value=""' in night
+    fixed = c.post(f"/events/batch/{bid_ed}/row/2", data={"csrf": tok, "title": "Korrigierter Termin", "date": "2027-03-14", "start": "19:00", "end": "21:00",
+                                                         "address": "Gerätehaus", "grp": ["12"], "reminder": "2027-03-13T18:00", "response": "yesno", "id": "ed-1"})
+    assert "Zeile 2 „Korrigierter Termin“ geändert" in fixed.text and "3 Termine in DIVERA anlegen" in fixed.text and "bearbeitet" in fixed.text
+    with m.SessionLocal() as db:
+        r2 = json.loads(db.get(m.ImportBatch, bid_ed).rows)[0]
+        assert r2["group_ids"] == [12] and r2["ts_start"] == at(2027, 3, 14, 19, 0) and r2["reminder_ts"] == at(2027, 3, 13, 18, 0) and r2["response"] == "yesno"
+    dup = c.post(f"/events/batch/{bid_ed}/row/4", data={"csrf": tok, "title": "Doppelt", "date": "2027-03-21", "start": "19:00", "id": "ed-2"}).text
+    assert "noch fehlerhaft: ID kommt in der Datei schon in einer anderen Zeile vor" in dup and "2 Termine in DIVERA anlegen" in dup
+    bad = c.post(f"/events/batch/{bid_ed}/row/4", data={"csrf": tok, "title": "Doppelt", "date": "2027-03-21", "start": "19:00", "reminder": "2027-03-22T18:00", "id": "ed-3"}).text
+    assert "Erinnerung liegt nicht vor dem Termin" in bad
+    gone = c.post(f"/events/batch/{bid_ed}/row/4", data={"csrf": tok, "remove": "1"}).text
+    assert "Zeile 4 „Doppelt“ entfernt" in gone and "2 Termine in DIVERA anlegen" in gone and 'id="zeile-4"' not in gone
+    assert c.get(f"/events/batch/{bid_ed}/row/4").status_code == 404 and c.get(f"/events/batch/{bid_ed}/row/99").status_code == 404
+    assert e.get(f"/events/batch/{bid_ed}/row/2").status_code in (200, 404) and n1.get(f"/events/batch/{bid_ed}/row/2").status_code == 403
+    posted.clear()
+    done_ed = c.post(f"/events/batch/{bid_ed}/import", data={"csrf": tok}).text
+    assert "2 Termine in DIVERA angelegt" in done_ed and posted[0]["Event"]["title"] == "Korrigierter Termin" and posted[0]["Event"]["group"] == [12]
+    assert posted[0]["Event"]["response_type"] == 1 and posted[0]["Reminder"]["ts"] == at(2027, 3, 13, 18, 0)
+    # Datei legt alles selbst fest: in der Maske ist nichts auszuwählen, Absenden ohne Eingaben genügt
+    assert "Ohne Eingabe gilt: alle Mitglieder der Einheit, keine Benachrichtigung beim Anlegen, keine Erinnerung, keine Rückmeldung" in prev.text
+    assert "Hier ist nichts auszuwählen" not in prev.text
+    FULL = ("Titel;Datum;Beginn;Ende;Gruppen;Erinnerung;Rückmeldung;ID\r\n"
+            "Maschinistenausbildung;10.03.2027;19:00;21:00;Löschzug 1;09.03.2027 18:00;ja;full-1\r\n"
+            "Führungsbesprechung;11.03.2027;20:00;21:00;Führung;10.03.2027;freitext;full-2\r\n")
+    prev_full = c.post("/tenants/1/events/upload", data={"csrf": tok}, files={"file": ("voll.csv", FULL.encode())})
+    assert "Hier ist nichts auszuwählen" in prev_full.text and 'name="audience" value="groups"' not in prev_full.text
+    assert "Wählbar ist hier nur, wie erinnert wird" in prev_full.text and 'name="reminder_mode" value="before"' not in prev_full.text
+    assert "Wählbar ist hier nur eine Frist" in prev_full.text and 'name="response" value="yesno"' not in prev_full.text
+    assert "Ohne Eingabe gilt: die Gruppen aus der Datei, keine Benachrichtigung beim Anlegen, Erinnerung wie in der Datei, Rückmeldung wie in der Datei" in prev_full.text
+    posted.clear()
+    done_full = c.post(str(prev_full.url).replace("http://testserver", "") + "/import", data={"csrf": tok}).text
+    assert "2 Termine in DIVERA angelegt" in done_full and [p_["Event"]["group"] for p_ in posted] == [[12], [13]]
+    assert posted[0]["Reminder"]["ts"] == at(2027, 3, 9, 18, 0) and posted[0]["Reminder"]["send_push"] is True
+    assert posted[0]["Event"]["response_type"] == 1 and posted[1]["Event"].get("custom_answers") is True
+    half = c.post("/tenants/1/events/upload", data={"csrf": tok}, files={"file": ("halb.csv", (FULL.replace("full-", "half-") + "Ohne Gruppe;12.03.2027;19:00;20:00;;;;half-3\r\n").encode())})
+    assert "Hier ist nichts auszuwählen" not in half.text and "Die Auswahl hier gilt für alle übrigen Zeilen" in half.text
+    with m.SessionLocal() as db:
+        db.query(m.ImportBatch).delete(); db.commit()
     # dieselbe Datei noch einmal: nichts Neues
     prev2 = c.post("/tenants/1/events/upload", data={"csrf": tok}, files={"file": ("dienstplan.csv", CSV.encode())})
     assert "0 Termine in DIVERA anlegen" in prev2.text

@@ -347,6 +347,8 @@ Der Menüpunkt „Termine" führt zum Import, etwa für einen Dienstplan aus Exc
 1. Vorlage herunterladen oder eine eigene Tabelle als CSV speichern. Pflicht sind die Spalten **Titel** und **Datum**
    (oder **Beginn** mit Datum und Uhrzeit); möglich sind außerdem Ende, Enddatum, Ganztägig, Ort, Beschreibung, Gruppen und ID.
 2. Datei hochladen. Die Vorschau zeigt jeden Termin mit Zustand: neu, schon importiert oder fehlerhaft mit Grund.
+   Jede Zeile lässt sich dort über „Bearbeiten" bzw. „Korrigieren" ändern oder aus dem Import entfernen; die Datei
+   selbst bleibt dabei unverändert.
 3. Empfänger wählen (alle, Gruppen oder Personen) und festlegen: Benachrichtigung beim Anlegen (Push, SMS, Sprachanruf,
    E-Mail, Pager), Erinnerung (Tage vorher um eine Uhrzeit oder fester Zeitpunkt, per Push und/oder E-Mail) und
    Rückmeldung (keine, Zusage oder Absage, zusätzlich Freitext, optional mit Frist). Dann den Import bestätigen.

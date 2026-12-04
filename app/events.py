@@ -105,92 +105,139 @@ def parse_csv(raw: bytes, group_lookup: dict[str, int] | None = None) -> dict:
     if "date" not in columns and "start" not in columns:
         return {"rows": [], "columns": columns, "error": "Keine Spalte für das Datum gefunden. Erwartet wird „Datum“ oder „Beginn“."}
 
-    now = dt.datetime.now(TZ)
     rows, seen = [], set()
     for line, cells in enumerate(reader, start=2):
         if not any(cell.strip() for cell in cells):
             continue
         if len(rows) >= MAX_ROWS:
             return {"rows": rows, "columns": columns, "error": f"Die Datei hat mehr als {MAX_ROWS} Termine. Bitte in mehrere Dateien aufteilen."}
-
-        def cell(key: str) -> str:
-            index = columns.get(key)
-            return cells[index].strip() if index is not None and index < len(cells) else ""
-
-        errors, notes = [], []
-        title = cell("title")
-        if not title:
-            errors.append("Titel fehlt")
-        date_day, _, problem1 = split_datetime(cell("date"))
-        start_day, start_clock, problem2 = split_datetime(cell("start"))
-        end_day, end_clock, problem3 = split_datetime(cell("end"))
-        enddate_day, _, problem4 = split_datetime(cell("enddate"))
-        errors.extend(p for p in (problem1, problem2, problem3, problem4) if p)
-        day = start_day or date_day
-        fullday = cell("fullday").lower() in _TRUE or (start_clock is None and day is not None)
-        start = end = None
-        if day is None:
-            if not errors:
-                errors.append("Datum fehlt")
-        elif fullday:
-            last = end_day or enddate_day or day
-            start = dt.datetime.combine(day, dt.time(0, 0), TZ)
-            end = dt.datetime.combine(last, dt.time(23, 59), TZ)
-        else:
-            start = dt.datetime.combine(day, start_clock, TZ)
-            if end_clock is not None:
-                end = dt.datetime.combine(end_day or enddate_day or day, end_clock, TZ)
-                if end <= start and not (end_day or enddate_day):
-                    end += dt.timedelta(days=1)  # z. B. 22:00 bis 01:00
-                    notes.append("Ende am Folgetag angenommen")
-            else:
-                end = start + dt.timedelta(hours=DEFAULT_HOURS)
-                notes.append(f"kein Ende angegeben, {DEFAULT_HOURS} Stunden angenommen")
-        if start and end and end <= start:
-            errors.append("Ende liegt vor dem Beginn")
-        if start and end and end < now and not errors:
-            notes.append("liegt in der Vergangenheit")
-
-        group_ids, names = [], [n.strip() for n in re.split(r"[;,|]", cell("groups")) if n.strip()]
-        for name in names:
-            ident = (group_lookup or {}).get(name.lower())
-            if ident is None:
-                errors.append(f"Gruppe „{name}“ gibt es in der geladenen DIVERA-Liste nicht")
-            else:
-                group_ids.append(ident)
-
-        # eigene Erinnerung und eigene Rückmeldung je Zeile (gehen vor der Auswahl beim Import)
-        reminder_ts = None
-        rem_day, rem_clock, problem5 = split_datetime(cell("reminder"))
-        if problem5:
-            errors.append(problem5)
-        elif rem_day and start:
-            reminder_ts = int(dt.datetime.combine(rem_day, rem_clock or dt.time(18, 0), TZ).timestamp())
-            if reminder_ts >= int(start.timestamp()):
-                errors.append("Erinnerung liegt nicht vor dem Termin")
-        elif rem_clock and not rem_day:
-            errors.append("Erinnerung braucht ein Datum, nicht nur eine Uhrzeit")
-        response = _RESPONSE_WORDS.get(cell("response").lower())
-        if response is None:
-            errors.append(f"Rückmeldung „{cell('response')}“ nicht erkannt (möglich: ja, nein, freitext)")
-            response = ""
-
-        key = cell("id")[:80]
-        if not key and title and start:
-            key = "gw-" + hashlib.sha1(f"{title}|{int(start.timestamp())}|{int(end.timestamp())}".encode()).hexdigest()[:16]
-        if key and key in seen:
-            errors.append("kommt in der Datei doppelt vor")
-        seen.add(key)
-        rows.append({
-            "line": line, "key": key, "title": title[:100], "text": cell("text")[:5000], "address": cell("address")[:200],
-            "fullday": fullday, "ts_start": int(start.timestamp()) if start else None, "ts_end": int(end.timestamp()) if end else None,
-            "when": describe(start, end, fullday) if start and end else "", "groups": names, "group_ids": group_ids,
-            "reminder_ts": reminder_ts, "response": response,
-            "errors": errors, "notes": notes,
-        })
+        raw_cells = {key: (cells[index].strip() if index < len(cells) else "") for key, index in columns.items()}
+        row = parse_row(raw_cells, line, group_lookup)
+        if row["key"] and row["key"] in seen:
+            row["errors"].append("kommt in der Datei doppelt vor")
+        seen.add(row["key"])
+        rows.append(row)
     if not rows:
         return {"rows": [], "columns": columns, "error": "Die Datei enthält keine Termine."}
     return {"rows": rows, "columns": columns, "error": ""}
+
+
+def parse_row(raw: dict[str, str], line: int, group_lookup: dict[str, int] | None = None) -> dict:
+    """Prüft eine Zeile und rechnet sie in Zeitstempel um. raw enthält den Text je Spalte (Schlüssel wie in COLUMNS).
+
+    Wird auch für in der Vorschau bearbeitete Zeilen benutzt, damit dort dieselben Regeln gelten wie für die Datei.
+    """
+    now = dt.datetime.now(TZ)
+    raw = {key: str(raw.get(key) or "").strip() for key in COLUMNS}
+
+    def cell(key: str) -> str:
+        return raw[key]
+
+    errors, notes = [], []
+    title = cell("title")
+    if not title:
+        errors.append("Titel fehlt")
+    date_day, _, problem1 = split_datetime(cell("date"))
+    start_day, start_clock, problem2 = split_datetime(cell("start"))
+    end_day, end_clock, problem3 = split_datetime(cell("end"))
+    enddate_day, _, problem4 = split_datetime(cell("enddate"))
+    errors.extend(p for p in (problem1, problem2, problem3, problem4) if p)
+    day = start_day or date_day
+    fullday = cell("fullday").lower() in _TRUE or (start_clock is None and day is not None)
+    start = end = None
+    if day is None:
+        if not errors:
+            errors.append("Datum fehlt")
+    elif fullday:
+        last = end_day or enddate_day or day
+        start = dt.datetime.combine(day, dt.time(0, 0), TZ)
+        end = dt.datetime.combine(last, dt.time(23, 59), TZ)
+    else:
+        start = dt.datetime.combine(day, start_clock, TZ)
+        if end_clock is not None:
+            end = dt.datetime.combine(end_day or enddate_day or day, end_clock, TZ)
+            if end <= start and not (end_day or enddate_day):
+                end += dt.timedelta(days=1)  # z. B. 22:00 bis 01:00
+                notes.append("Ende am Folgetag angenommen")
+        else:
+            end = start + dt.timedelta(hours=DEFAULT_HOURS)
+            notes.append(f"kein Ende angegeben, {DEFAULT_HOURS} Stunden angenommen")
+    if start and end and end <= start:
+        errors.append("Ende liegt vor dem Beginn")
+    if start and end and end < now and not errors:
+        notes.append("liegt in der Vergangenheit")
+
+    group_ids, names = [], [n.strip() for n in re.split(r"[;,|]", cell("groups")) if n.strip()]
+    for name in names:
+        ident = (group_lookup or {}).get(name.lower())
+        if ident is None:
+            errors.append(f"Gruppe „{name}“ gibt es in der geladenen DIVERA-Liste nicht")
+        else:
+            group_ids.append(ident)
+
+    # eigene Erinnerung und eigene Rückmeldung je Zeile (gehen vor der Auswahl beim Import)
+    reminder_ts = None
+    rem_day, rem_clock, problem5 = split_datetime(cell("reminder"))
+    if problem5:
+        errors.append(problem5)
+    elif rem_day and start:
+        reminder_ts = int(dt.datetime.combine(rem_day, rem_clock or dt.time(18, 0), TZ).timestamp())
+        if reminder_ts >= int(start.timestamp()):
+            errors.append("Erinnerung liegt nicht vor dem Termin")
+    elif rem_clock and not rem_day:
+        errors.append("Erinnerung braucht ein Datum, nicht nur eine Uhrzeit")
+    response = _RESPONSE_WORDS.get(cell("response").lower())
+    if response is None:
+        errors.append(f"Rückmeldung „{cell('response')}“ nicht erkannt (möglich: ja, nein, freitext)")
+        response = ""
+
+    key = cell("id")[:80]
+    if not key and title and start:
+        key = "gw-" + hashlib.sha1(f"{title}|{int(start.timestamp())}|{int(end.timestamp())}".encode()).hexdigest()[:16]
+    return {
+        "line": line, "key": key, "title": title[:100], "text": cell("text")[:5000], "address": cell("address")[:200],
+        "fullday": fullday, "ts_start": int(start.timestamp()) if start else None, "ts_end": int(end.timestamp()) if end else None,
+        "when": describe(start, end, fullday) if start and end else "", "groups": names, "group_ids": group_ids,
+        "reminder_ts": reminder_ts, "response": response,
+        "errors": errors, "notes": notes, "raw": raw,
+    }
+
+
+def form_values(row: dict) -> dict:
+    """Werte für das Bearbeiten einer Zeile, passend für die Eingabefelder (Datum als JJJJ-MM-TT, Uhrzeit als HH:MM).
+    Was sich nicht lesen ließ, steht in "unreadable", damit die Maske zeigen kann, was in der Datei stand."""
+    raw = row.get("raw") or {}
+    values, unreadable = {"title": row.get("title", ""), "text": row.get("text", ""), "address": row.get("address", ""),
+                          "fullday": bool(row.get("fullday")), "groups": list(row.get("groups") or []), "response": row.get("response") or "",
+                          "id": "" if str(row.get("key", "")).startswith("gw-") else row.get("key", "")}, {}
+    start = dt.datetime.fromtimestamp(row["ts_start"], TZ) if row.get("ts_start") else None
+    end = dt.datetime.fromtimestamp(row["ts_end"], TZ) if row.get("ts_end") else None
+    if start:
+        values["date"] = start.strftime("%Y-%m-%d")
+        values["start"] = "" if row.get("fullday") else start.strftime("%H:%M")
+    if end:
+        values["end"] = "" if row.get("fullday") else end.strftime("%H:%M")
+        overnight = any("Folgetag" in note for note in row.get("notes") or [])   # 22:00 bis 01:00 braucht kein Enddatum
+        values["enddate"] = end.strftime("%Y-%m-%d") if start and end.date() != start.date() and not overnight else ""
+    if row.get("reminder_ts"):
+        values["reminder"] = dt.datetime.fromtimestamp(row["reminder_ts"], TZ).strftime("%Y-%m-%dT%H:%M")
+    for key in ("date", "start", "end", "enddate", "reminder"):
+        if key not in values and raw.get(key):
+            day, clock, problem = split_datetime(raw[key])
+            if problem:
+                unreadable[key] = raw[key]
+            elif key in ("date", "enddate") and day:
+                values[key] = day.strftime("%Y-%m-%d")
+            elif key in ("start", "end") and clock:
+                values[key] = clock.strftime("%H:%M")
+                if day and key == "start":
+                    values.setdefault("date", day.strftime("%Y-%m-%d"))
+            elif key == "reminder" and day:
+                values[key] = dt.datetime.combine(day, clock or dt.time(18, 0)).strftime("%Y-%m-%dT%H:%M")
+    if raw.get("response") and not values["response"]:
+        unreadable["response"] = raw["response"]
+    values["unreadable"] = unreadable
+    return values
 
 
 def describe(start: dt.datetime, end: dt.datetime, fullday: bool) -> str:

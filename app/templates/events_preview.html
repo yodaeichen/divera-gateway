@@ -25,13 +25,15 @@
 
 <div class="card">
   <table>
-    <tr><th>Zeile</th><th>Termin</th><th>Wann</th><th>Ort</th><th>Gruppen</th>{% if own_reminder %}<th>Erinnerung</th>{% endif %}{% if own_response %}<th>Rückmeldung</th>{% endif %}<th>Zustand</th></tr>
+    <tr><th>Zeile</th><th>Termin</th><th>Wann</th><th>Ort</th><th>Gruppen</th>{% if own_reminder %}<th>Erinnerung</th>{% endif %}{% if own_response %}<th>Rückmeldung</th>{% endif %}<th>Zustand</th><th></th></tr>
     {% for r in rows %}
-    <tr><td>{{ r.line }}</td><td><strong>{{ r.title or '(ohne Titel)' }}</strong>{% if r.text %}<br><span class="hint">{{ r.text[:120] }}</span>{% endif %}</td>
+    <tr id="zeile-{{ r.line }}"><td>{{ r.line }}{% if r.edited %}<br><span class="hint">bearbeitet</span>{% endif %}</td><td><strong>{{ r.title or '(ohne Titel)' }}</strong>{% if r.text %}<br><span class="hint">{{ r.text[:120] }}</span>{% endif %}</td>
       <td>{{ r.when }}{% for n in r.notes %}<br><span class="hint">{{ n }}</span>{% endfor %}</td><td>{{ r.address }}</td><td>{{ r.groups|join(', ') }}</td>
       {% if own_reminder %}<td>{{ ev.show(r.reminder_ts) }}</td>{% endif %}{% if own_response %}<td>{{ {'none': 'keine', 'yesno': 'ja / nein', 'text': 'ja / nein und Freitext'}.get(r.response, '') }}</td>{% endif %}
       <td>{% if r.state == 'neu' %}<span class="tag gesendet">neu</span>{% elif r.state == 'vorhanden' %}<span class="tag">schon importiert</span>
-          {% else %}<span class="tag fehler">Fehler</span><br><span class="hint">{{ r.errors|join('; ') }}</span>{% endif %}</td></tr>
+          {% else %}<span class="tag fehler">Fehler</span><br><span class="hint">{{ r.errors|join('; ') }}</span>{% endif %}</td>
+      <td><a class="btn light" href="/events/batch/{{ batch.id }}/row/{{ r.line }}">{{ 'Korrigieren' if r.state == 'fehler' else 'Bearbeiten' }}</a></td></tr>
+    {% else %}<tr><td colspan="9">Keine Zeilen mehr übrig.</td></tr>
     {% endfor %}
   </table>
 </div>
@@ -39,7 +41,11 @@
 <form method="post" action="/events/batch/{{ batch.id }}/import">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <div class="card">
+  <p class="hint">Alles auf dieser Karte ist freiwillig. Ohne Eingabe gilt: {{ 'die Gruppen aus der Datei' if all_groups else 'alle Mitglieder der Einheit' }}, keine Benachrichtigung beim Anlegen, {{ 'Erinnerung wie in der Datei' if all_reminder else 'keine Erinnerung' }}, {{ 'Rückmeldung wie in der Datei' if all_response else 'keine Rückmeldung' }}.</p>
   <h2>Wer soll die Termine sehen?</h2>
+  {% if all_groups %}<p>Jeder neue Termin hat in der Spalte „Gruppen" eigene Empfänger. Hier ist nichts auszuwählen.</p>
+  <input type="hidden" name="audience" value="all">
+  {% else %}
   {% if own_groups %}<p class="hint">Zeilen mit eigenem Eintrag in der Spalte „Gruppen" gehen an diese Gruppen. Die Auswahl hier gilt für alle übrigen Zeilen.</p>{% endif %}
   <label class="check"><input type="radio" name="audience" value="all" checked> Alle Mitglieder der Einheit</label>
   <label class="check"><input type="radio" name="audience" value="groups" {{ 'disabled' if not directory.groups }}> Nur diese Gruppen</label>
@@ -47,6 +53,7 @@
   <label class="check"><input type="radio" name="audience" value="persons" {{ 'disabled' if not directory.persons }}> Nur diese Personen</label>
   {% if directory.persons %}<div class="picklist">{% for p in directory.persons %}<label class="check"><input type="checkbox" name="ucr" value="{{ p.id }}"> {{ p.name }}</label>{% endfor %}</div>{% endif %}
   {% if not directory.groups and not directory.persons %}<p class="hint">Für Gruppen oder Personen zuerst bei der Löschgruppe „Empfänger aus DIVERA laden".</p>{% endif %}
+  {% endif %}
 
   <h2 class="step">Benachrichtigung beim Anlegen</h2>
   <p class="hint">Wie die Empfänger erfahren, dass es den Termin gibt. Mehrere Wege lassen sich ankreuzen. Nichts angekreuzt ist bei einem Import meist richtig: Sonst bekommt jeder Empfänger für jeden der {{ counts.neu }} Termine eine eigene Nachricht.</p>
@@ -54,6 +61,9 @@
   <p class="hint">SMS und Sprachanruf können in DIVERA Kosten verursachen und müssen dort für die Einheit eingerichtet sein.</p>
 
   <h2 class="step">Erinnerung vor dem Termin</h2>
+  {% if all_reminder %}<p>Jeder neue Termin hat in der Spalte „Erinnerung" einen eigenen Zeitpunkt. Wählbar ist hier nur, wie erinnert wird.</p>
+  <input type="hidden" name="reminder_mode" value="none">
+  {% else %}
   {% if own_reminder %}<p class="hint">Zeilen mit eigenem Eintrag in der Spalte „Erinnerung" behalten ihren Zeitpunkt. Die Auswahl hier gilt für alle übrigen Zeilen.</p>{% endif %}
   <label class="check"><input type="radio" name="reminder_mode" value="none" checked> Keine Erinnerung</label>
   <label class="check"><input type="radio" name="reminder_mode" value="before"> Vor jedem Termin:
@@ -63,13 +73,18 @@
   <label class="check"><input type="radio" name="reminder_mode" value="fixed"> Zu einem festen Zeitpunkt:
     <input type="datetime-local" name="reminder_at" style="width:auto"></label>
   <p class="hint">Ein Zeitpunkt für alle Termine der Datei, gewählt über den Kalender. Sinnvoll bei einem einzelnen Termin. Termine, die vor diesem Zeitpunkt beginnen, bekommen keine Erinnerung.</p>
+  {% endif %}
   <label>Erinnern per</label>
   {% for name, label in ev.REMINDER_CHANNELS %}<label class="check"><input type="checkbox" name="reminder_channel" value="{{ name }}" {{ 'checked' if name == 'push' }}> {{ label }}</label>{% endfor %}
   <p class="hint">Für Erinnerungen bietet DIVERA nur diese beiden Wege an.</p>
 
   <h2 class="step">Rückmeldung</h2>
+  {% if all_response %}<p>Jeder neue Termin hat in der Spalte „Rückmeldung" eine eigene Einstellung. Wählbar ist hier nur eine Frist.</p>
+  <input type="hidden" name="response" value="none">
+  {% else %}
   {% if own_response %}<p class="hint">Zeilen mit eigenem Eintrag in der Spalte „Rückmeldung" behalten ihre Einstellung.</p>{% endif %}
   {% for value, label in ev.RESPONSES %}<label class="check"><input type="radio" name="response" value="{{ value }}" {{ 'checked' if value == 'none' }}> {{ label }}</label>{% endfor %}
+  {% endif %}
   <label>Antwort erbeten bis (optional)</label><input type="datetime-local" name="response_until" style="max-width:260px">
   <p class="hint">Leer lassen für keine Frist. Die Frist gilt nur für Termine, die danach beginnen.</p>
 

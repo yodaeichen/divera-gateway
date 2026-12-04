@@ -14,7 +14,7 @@
   <form method="post" action="/tenants/{{ tenant.id }}/events/upload" enctype="multipart/form-data">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>Datei</label><input type="file" name="file" accept=".csv,text/csv" required>
-    <p class="hint">Höchstens {{ max_rows }} Termine je Datei. Nach dem Hochladen siehst du zuerst eine Vorschau; angelegt wird erst nach deiner Bestätigung.</p>
+    <p class="hint">Höchstens {{ max_rows }} Termine je Datei. Nach dem Hochladen siehst du zuerst eine Vorschau; dort lässt sich jede Zeile noch bearbeiten oder entfernen. Angelegt wird erst nach deiner Bestätigung.</p>
     <div class="actions"><button>Hochladen und Vorschau zeigen</button><a class="btn light" href="/static/termine-vorlage.csv" download>Vorlage herunterladen</a></div>
   </form>
 </div>

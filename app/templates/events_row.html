@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Zeile {{ row.line }} bearbeiten <span class="hint">({{ batch.filename or 'Termine' }}, {{ tenant.name }})</span></h1>
+{% if row.errors %}<div class="flash err"><strong>Noch fehlerhaft:</strong> {{ row.errors|join('; ') }}</div>{% endif %}
+{% if row.state == 'vorhanden' %}<div class="flash">Diesen Termin hat das Gateway schon angelegt. Er wird erst wieder angelegt, wenn du ihm eine andere ID gibst; den vorhandenen Termin in DIVERA ändert das nicht.</div>{% endif %}
+<form method="post" action="/events/batch/{{ batch.id }}/row/{{ row.line }}">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="card">
+  <label>Titel</label><input type="text" name="title" value="{{ v.title }}" maxlength="100" required>
+
+  <div class="row" style="justify-content:flex-start;gap:16px;align-items:flex-end;flex-wrap:wrap">
+    <div><label>Datum</label><input type="date" name="date" value="{{ v.date or '' }}" style="width:auto"></div>
+    <div><label>Beginn</label><input type="time" name="start" value="{{ v.start or '' }}" style="width:auto"></div>
+    <div><label>Ende</label><input type="time" name="end" value="{{ v.end or '' }}" style="width:auto"></div>
+    <div><label>Enddatum (optional)</label><input type="date" name="enddate" value="{{ v.enddate or '' }}" style="width:auto"></div>
+  </div>
+  {% for key, value in v.unreadable.items() if key != 'response' %}<p class="hint">In der Datei stand bei „{{ ev.LABELS[key] }}“: <code>{{ value }}</code>. Das ließ sich nicht lesen, bitte neu eintragen.</p>{% endfor %}
+  <label class="check"><input type="checkbox" name="fullday" {{ 'checked' if v.fullday }}> Ganztägig</label>
+  <p class="hint">Ohne Beginn wird der Termin ganztägig. Ohne Ende werden {{ ev.DEFAULT_HOURS }} Stunden angenommen; liegt das Ende vor dem Beginn, gilt der Folgetag. Das Enddatum braucht es nur bei mehrtägigen Terminen.</p>
+
+  <label>Ort</label><input type="text" name="address" value="{{ v.address }}" maxlength="200">
+  <label>Beschreibung</label><textarea name="text" rows="4">{{ v.text }}</textarea>
+
+  <h2 class="step">Gruppen</h2>
+  {% if directory.groups %}
+  <div class="picklist">{% for g in directory.groups %}<label class="check"><input type="checkbox" name="grp" value="{{ g.id }}" {{ 'checked' if g.id in chosen_groups }}> {{ g.name }}</label>{% endfor %}</div>
+  {% else %}<p class="hint">Für Gruppen zuerst bei der Löschgruppe „Empfänger aus DIVERA laden".</p>{% endif %}
+  {% if unknown_groups %}<p class="hint">In der Datei standen Gruppen, die es in DIVERA nicht gibt: {{ unknown_groups|join(', ') }}. Bitte eine vorhandene ankreuzen.</p>{% endif %}
+  <p class="hint">Ohne Haken gilt für diesen Termin die Auswahl auf der Vorschau.</p>
+
+  <h2 class="step">Erinnerung und Rückmeldung</h2>
+  <label>Eigene Erinnerung (optional)</label><input type="datetime-local" name="reminder" value="{{ v.reminder or '' }}" style="width:auto">
+  <p class="hint">Leer lassen, dann gilt die Auswahl auf der Vorschau.</p>
+  <label>Rückmeldung</label>
+  <select name="response" style="max-width:420px">
+    <option value="" {{ 'selected' if not v.response }}>Wie auf der Vorschau gewählt</option>
+    {% for value, label in ev.RESPONSES %}<option value="{{ value }}" {{ 'selected' if v.response == value }}>{{ label }}</option>{% endfor %}
+  </select>
+  {% if v.unreadable.response %}<p class="hint">In der Datei stand bei „Rückmeldung“: <code>{{ v.unreadable.response }}</code>. Das ließ sich nicht zuordnen.</p>{% endif %}
+
+  <label>ID (optional)</label><input type="text" name="id" value="{{ v.id }}" maxlength="80" style="max-width:320px">
+  <p class="hint">Daran erkennt das Gateway, ob der Termin schon angelegt wurde. Ohne ID gelten Titel, Beginn und Ende zusammen als Kennung.</p>
+
+  <div class="actions"><button>Speichern und zurück zur Vorschau</button><a class="btn light" href="/events/batch/{{ batch.id }}#zeile-{{ row.line }}">Abbrechen</a>
+    <button class="light" name="remove" value="1" formnovalidate>Zeile entfernen</button></div>
+  <p class="hint">Die Änderung gilt nur für diesen Import. Die hochgeladene Datei auf deinem Rechner bleibt unverändert.</p>
+</div>
+</form>
+{% endblock %}

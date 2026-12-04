@@ -753,6 +753,65 @@ async def events_upload(tid: int, request: Request, db: Session = Depends(get_db
     return go(f"/events/batch/{batch.id}")
 
 
+def covered_by_file(new_rows: list[dict]) -> dict:
+    """Welche Angaben die Datei schon für jeden neuen Termin festlegt; dafür muss in der Maske nichts gewählt werden."""
+    return {"all_groups": bool(new_rows) and all(r["group_ids"] for r in new_rows),
+            "all_reminder": bool(new_rows) and all(r.get("reminder_ts") for r in new_rows),
+            "all_response": bool(new_rows) and all(r.get("response") for r in new_rows)}
+
+
+def batch_row(batch: m.ImportBatch, line: int) -> tuple[list[dict], dict]:
+    rows = json.loads(batch.rows)
+    row = next((r for r in rows if r["line"] == line), None)
+    if row is None:
+        raise HTTPException(404, "Zeile nicht gefunden")
+    return rows, row
+
+
+@app.get("/events/batch/{bid}/row/{line}")
+def events_row_view(bid: int, line: int, request: Request, db: Session = Depends(get_db), user: m.User = Depends(allow("send"))):
+    """Eine Zeile der Vorschau bearbeiten, bevor die Termine angelegt werden."""
+    batch, tenant = batch_for(db, user, bid)
+    _, row = batch_row(batch, line)
+    mark_rows(db, tenant, [row])
+    values = events.form_values(row)
+    directory = directory_of(tenant)
+    chosen = {name.lower() for name in values["groups"]}
+    return page(request, "events_row.html", user, tenant=tenant, batch=batch, row=row, v=values, directory=directory, ev=events,
+                chosen_groups={g["id"] for g in directory["groups"] if g["name"].lower() in chosen},
+                unknown_groups=[n for n in values["groups"] if n.lower() not in {g["name"].lower() for g in directory["groups"]}])
+
+
+@app.post("/events/batch/{bid}/row/{line}")
+async def events_row_save(bid: int, line: int, request: Request, db: Session = Depends(get_db), user: m.User = Depends(allow("send"))):
+    form = await read_form(request)
+    batch, tenant = batch_for(db, user, bid)
+    rows, row = batch_row(batch, line)
+    if "remove" in form:
+        batch.rows = json.dumps([r for r in rows if r["line"] != line], ensure_ascii=False)
+        db.commit()
+        flash(request, f"Zeile {line} „{row['title'] or 'ohne Titel'}“ entfernt. Sie wird nicht angelegt.")
+        return go(f"/events/batch/{bid}")
+    groups = {str(g["id"]): g["name"] for g in directory_of(tenant)["groups"]}
+    raw = {"title": text(form, "title", 100), "text": text(form, "text", 5000), "address": text(form, "address", 200),
+           "date": text(form, "date", 20), "start": text(form, "start", 10), "end": text(form, "end", 10), "enddate": text(form, "enddate", 20),
+           "fullday": "ja" if "fullday" in form else "", "id": text(form, "id", 80), "reminder": text(form, "reminder", 20),
+           "groups": ";".join(groups[g] for g in form.getlist("grp") if g in groups),
+           "response": {"none": "nein", "yesno": "ja", "text": "freitext"}.get(str(form.get("response")), "")}
+    lookup = {name.lower(): int(gid) for gid, name in groups.items()}
+    fresh = events.parse_row(raw, line, lookup)
+    fresh["edited"] = True
+    if fresh["key"] and any(r["key"] == fresh["key"] for r in rows if r["line"] != line):
+        fresh["errors"].append("ID kommt in der Datei schon in einer anderen Zeile vor")
+    batch.rows = json.dumps([fresh if r["line"] == line else r for r in rows], ensure_ascii=False)
+    db.commit()
+    if fresh["errors"]:
+        flash(request, f"Zeile {line} gespeichert, ist aber noch fehlerhaft: {'; '.join(fresh['errors'])}", "err")
+    else:
+        flash(request, f"Zeile {line} „{fresh['title']}“ geändert.")
+    return go(f"/events/batch/{bid}#zeile-{line}")
+
+
 @app.get("/events/batch/{bid}")
 def events_preview(bid: int, request: Request, db: Session = Depends(get_db), user: m.User = Depends(allow("send"))):
     batch, tenant = batch_for(db, user, bid)
@@ -760,7 +819,8 @@ def events_preview(bid: int, request: Request, db: Session = Depends(get_db), us
     counts = mark_rows(db, tenant, rows)
     return page(request, "events_preview.html", user, tenant=tenant, batch=batch, rows=rows, counts=counts,
                 directory=directory_of(tenant), own_groups=any(r["group_ids"] for r in rows), results=None, ev=events,
-                own_reminder=any(r.get("reminder_ts") for r in rows), own_response=any(r.get("response") for r in rows))
+                own_reminder=any(r.get("reminder_ts") for r in rows), own_response=any(r.get("response") for r in rows),
+                **covered_by_file([r for r in rows if r.get("state") == "neu"]))
 
 
 def _import_rows(accesskey: str, rows: list[dict], options: dict) -> list[dict]:

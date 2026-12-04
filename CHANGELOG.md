@@ -2,6 +2,21 @@
 
 Die Versionsnummer steht in `app/version.py` und wird unten auf jeder Seite des Gateways angezeigt.
 
+## 2.7.0
+
+- **Termine: Zeilen in der Vorschau bearbeiten.** Nach dem Hochladen hat jede Zeile der Vorschau einen Knopf
+  „Bearbeiten" (bei fehlerhaften Zeilen „Korrigieren"). Titel, Datum, Beginn, Ende, Ort, Beschreibung, Gruppen,
+  Erinnerung, Rückmeldung und ID lassen sich ändern, Datum und Uhrzeit über den Kalender. Was in der Datei nicht lesbar
+  war, zeigt die Maske an. Die geänderte Zeile durchläuft dieselben Prüfungen wie die Datei
+- Einzelne Zeilen lassen sich aus dem Import entfernen
+- Die Änderungen gelten nur für diesen Import; die Datei auf dem Rechner bleibt unverändert
+
+## 2.6.2
+
+- **Termine:** Die Vorschau sagt oben, was ohne Eingabe gilt. Legt die Datei Gruppen, Erinnerung oder Rückmeldung
+  schon für jeden neuen Termin fest, blendet die Maske die dazugehörige Auswahl aus, statt sie wirkungslos anzubieten.
+  Übrig bleiben nur Angaben, die dann noch zählen: wie benachrichtigt und wie erinnert wird und eine Frist für Rückmeldungen
+
 ## 2.6.1
 
 - **Lizenz:** Der Code steht jetzt unter der MIT-Lizenz (Datei `LICENSE`). Logo und Bilder (`app/static/icons/`,
