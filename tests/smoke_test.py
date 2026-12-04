@@ -451,7 +451,8 @@ with TestClient(app, base_url="http://testserver") as c:
         assert admin.perms is None and access.role_of(admin) == "Administrator" and access.sees_all(admin), "altes Konto bleibt Administrator"
         zwei = db.query(m.User).filter_by(username="zwei").one()
         assert access.perms_of(zwei) == {"tenants": 1, "sources": 0, "rules": 0, "logs": 0, "users": 0, "send": False} and not access.sees_all(zwei)
-    assert access.clean({"tenants": 0, "sources": 7, "logs": 2, "users": 1, "send": 1}) == {"tenants": 1, "sources": 0, "rules": 0, "logs": 0, "users": 0, "send": True}
+    assert access.clean({"tenants": 0, "sources": 7, "logs": 2, "users": 3, "send": 1}) == {"tenants": 1, "sources": 0, "rules": 0, "logs": 0, "users": 0, "send": True}
+    assert access.clean({"users": 1})["users"] == 1, "Stufe „eigene Löschgruppen“"
 
     c.post("/tenants/save", data={"csrf": tok, "name": "Andere Wehr", "accesskey": "andererkey", "active": "on", "test_mode": "on"})
     c.post("/rules/save", data={"csrf": tok, "tenant_id": "2", "name": "Fremdregel", "match_subject": "alarm", "active": "on", "stop": "on"})
@@ -560,6 +561,59 @@ with TestClient(app, base_url="http://testserver") as c:
     assert "Andere Wehr" in ghome and ">Protokoll<" not in ghome and 'href="/logs"' not in ghome
     assert g.get("/logs").status_code == 403 and g.get(f"/rules/{other_rule}/edit").status_code == 200
     assert "Protokoll dieser Löschgruppe" not in g.get("/tenants/2").text
+
+    # Löschgruppen-Verwalter: verwaltet nur Benutzer der eigenen Löschgruppen und vergibt höchstens die eigenen Rechte
+    UA = {"csrf": tok, "p_tenants": "1", "p_sources": "2", "p_rules": "2", "p_logs": "1", "p_users": "1", "p_send": "on"}
+    c.post("/users/save", data=dict(UA, username="lgv", password="lgv-passwort-123", tenant=["1"]))
+    c.post("/users/save", data=dict(VIEW, username="gemischt", password="gemischt-passwort-1", tenant=["1", "2"]))
+    assert "Löschgruppen-Verwalter" in c.get("/users").text and 'value="1" ' in c.get("/users/new").text.split('name="p_users"')[1].split("</select>")[0]
+    u, ut, uhome = login("lgv", "lgv-passwort-123")
+    assert 'href="/users">Benutzer</a>' in uhome and 'href="/settings"' not in uhome and "Zugänge für deine Löschgruppen" in uhome
+    assert u.get("/settings").status_code == 403 and u.get("/backup").status_code == 403
+    ulist = u.get("/users").text
+    assert "Du verwaltest die Benutzer von: <strong>FF Musterstadt</strong>" in ulist
+    for name in ("leser", "bearb", "lgv"):
+        assert f"<strong>{name}</strong>" in ulist, name
+    for name in ("admin", "eigen", "gemischt"):
+        assert f"<strong>{name}</strong>" not in ulist, name
+    unew = u.get("/users/new").text
+    assert "Administrator: darf alles" not in unew and "Löschgruppen-Verwalter: wie Bearbeiter" in unew
+    assert 'value="2"' not in unew.split('name="p_users"')[1].split("</select>")[0] and 'value="2"' not in unew.split('name="p_tenants"')[1].split("</select>")[0]
+    assert 'name="tenant" value="1"' in unew and 'name="tenant" value="2"' not in unew and "Alle Löschgruppen, auch künftig" not in unew
+    UV = dict(VIEW, csrf=ut)
+    assert "gespeichert" in u.post("/users/save", data=dict(UV, username="kamerad", password="kamerad-passwort-1", tenant=["1"])).text
+    with m.SessionLocal() as db:
+        kam = db.query(m.User).filter_by(username="kamerad").one()
+        assert kam.tenant_ids == "1" and kam.all_tenants is False and access.role_of(kam) == "Betrachter"
+        kam_id, gem_id, eig_id = kam.id, db.query(m.User).filter_by(username="gemischt").one().id, db.query(m.User).filter_by(username="eigen").one().id
+        lgv_id = db.query(m.User).filter_by(username="lgv").one().id
+    attempts = [(dict(UV, username="x1", password="x1-passwort-1234", p_users="2", tenant=["1"]), "Zu hoch: Benutzer und Rechte"),
+                (dict(UV, username="x2", password="x2-passwort-1234", p_tenants="2", tenant=["1"]), "Zu hoch: Löschgruppen und Schlüssel"),
+                (dict(UV, username="x3", password="x3-passwort-1234", tenant=["2"]), "mindestens eine deiner eigenen Löschgruppen"),
+                (dict(UV, username="x4", password="x4-passwort-1234", tenant=["1", "2"]), "mindestens eine deiner eigenen Löschgruppen"),
+                (dict(UV, username="x5", password="x5-passwort-1234"), "mindestens eine deiner eigenen Löschgruppen"),
+                (dict(UV, username="x6", password="x6-passwort-1234", all_tenants="on", tenant=["1"]), "„Alle Löschgruppen“ darfst du nicht vergeben")]
+    for data_, expected in attempts:
+        assert expected in u.post("/users/save", data=data_).text, expected
+    with m.SessionLocal() as db:
+        assert db.query(m.User).filter(m.User.username.in_(["x1", "x2", "x3", "x4", "x5", "x6"])).count() == 0
+    for uid_ in (admin_id, eig_id, gem_id, lgv_id):
+        assert u.get(f"/users/{uid_}/edit").status_code == 404
+        assert u.post("/users/save", data=dict(UV, id=str(uid_), tenant=["1"])).status_code == 404
+        assert u.post(f"/users/{uid_}/invite", data={"csrf": ut}).status_code == 404
+        if uid_ != lgv_id:
+            assert u.post(f"/users/{uid_}/delete", data={"csrf": ut}).status_code == 404
+    assert "nicht selbst löschen" in u.post(f"/users/{lgv_id}/delete", data={"csrf": ut}).text
+    with m.SessionLocal() as db:
+        assert db.get(m.User, admin_id).perms is None and db.get(m.User, gem_id).tenant_ids == "1,2" and access.is_admin(db.get(m.User, admin_id))
+    assert u.get(f"/users/{leser_id}/edit").status_code == 200
+    assert "gespeichert" in u.post("/users/save", data=dict(UV, id=str(kam_id), p_users="1", p_rules="2", tenant=["1"])).text
+    with m.SessionLocal() as db:
+        assert access.perms_of(db.get(m.User, kam_id))["users"] == 1
+        assert access.limit_to(db.get(m.User, kam_id), access.clean({"send": True})) == ["Von Hand an DIVERA senden"]
+        assert access.limit_to(db.get(m.User, admin_id), dict(access.PRESETS["admin"])) == []
+    assert "Benutzer gelöscht" in u.post(f"/users/{kam_id}/delete", data={"csrf": ut}).text
+    assert c.post(f"/users/{gem_id}/delete", data={"csrf": tok}).status_code == 200
 
     # ---------- E-Mail-Adresse und Einladung ----------
     from app import mailer

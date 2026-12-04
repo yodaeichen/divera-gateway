@@ -11,6 +11,7 @@
   {% endif %}
   {% if perm.sources >= 1 or perm.rules >= 1 or perm.tenants >= 1 %}<a class="tile" href="/tenants"><strong>Löschgruppen</strong><span>Quellen und automatische Regeln</span></a>{% endif %}
   {% if perm.logs %}<a class="tile" href="/logs"><strong>Protokoll</strong><span>Was an DIVERA übergeben wurde</span></a>{% endif %}
+  {% if perm.users == 1 %}<a class="tile" href="/users"><strong>Benutzer</strong><span>Zugänge für deine Löschgruppen</span></a>{% endif %}
   {% if perm.users == 2 %}<a class="tile" href="/users"><strong>Benutzer</strong><span>Zugänge und Rechte</span></a>
   <a class="tile" href="/backup"><strong>Sicherung</strong><span>Einstellungen sichern</span></a>{% endif %}
   <a class="tile" href="/account"><strong>Mein Konto</strong><span>Passwort und Benachrichtigungen{% if alerts %} ({{ alerts|length }} aktiv){% endif %}</span></a>

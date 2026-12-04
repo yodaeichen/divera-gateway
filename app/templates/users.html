@@ -1,17 +1,18 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="row"><h1>Benutzer und Rechte</h1><a class="btn" href="/users/new">Benutzer anlegen</a></div>
+{% if restricted %}<div class="flash">Du verwaltest die Benutzer von: <strong>{{ scope_names|join(', ') or 'keiner Löschgruppe' }}</strong>. Hier stehen nur Benutzer, die ausschließlich in diesen Löschgruppen arbeiten; Administratoren und Benutzer anderer Löschgruppen siehst du nicht. Vergeben kannst du höchstens deine eigenen Rechte.</div>{% endif %}
 <div class="card">
 <table>
 <tr><th>Benutzername</th><th>E-Mail</th><th>Rolle</th><th>Löschgruppen</th><th></th></tr>
 {% for r in rows %}
 <tr>
-  <td><a href="/users/{{ r.user.id }}/edit"><strong>{{ r.user.username }}</strong></a>{% if r.user.id == user.id %} <span class="tag">du</span>{% endif %}</td>
+  <td>{% if r.editable %}<a href="/users/{{ r.user.id }}/edit"><strong>{{ r.user.username }}</strong></a>{% else %}<strong>{{ r.user.username }}</strong>{% endif %}{% if r.user.id == user.id %} <span class="tag">du</span>{% endif %}</td>
   <td>{{ r.user.email or '' }}{% if r.pending %} <span class="tag test">Einladung offen</span>{% endif %}</td>
   <td>{{ r.role }}</td>
   <td>{% if r.all %}alle{% elif r.tenants %}{{ r.tenants|join(', ') }}{% else %}<span class="tag fehler">keine freigegeben</span>{% endif %}</td>
-  <td style="white-space:nowrap"><a class="btn light" href="/users/{{ r.user.id }}/edit">Bearbeiten</a>
-    {% if r.user.id != user.id %}<form class="inline" method="post" action="/users/{{ r.user.id }}/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="link">Löschen</button></form>{% endif %}</td>
+  <td style="white-space:nowrap">{% if r.editable %}<a class="btn light" href="/users/{{ r.user.id }}/edit">Bearbeiten</a>{% else %}<a class="btn light" href="/account">Mein Konto</a>{% endif %}
+    {% if r.user.id != user.id and r.editable %}<form class="inline" method="post" action="/users/{{ r.user.id }}/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="link">Löschen</button></form>{% endif %}</td>
 </tr>
 {% endfor %}
 </table>

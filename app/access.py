@@ -10,17 +10,20 @@ AREAS = [
     ("rules", "Regeln", [(0, "kein Zugriff"), (1, "nur sehen"), (2, "bearbeiten")],
      "Sehen: Regeln öffnen und in der Live-Ansicht ausprobieren, aber nicht speichern."),
     ("logs", "Protokoll", [(0, "kein Zugriff"), (1, "sehen")], "Zeigt nur Einträge der Löschgruppen, die der Benutzer sehen darf."),
-    ("users", "Benutzer und Rechte", [(0, "kein Zugriff"), (2, "verwalten")],
-     "Darf Benutzer anlegen, löschen und alle Rechte vergeben. Gilt immer für alle Löschgruppen."),
+    ("users", "Benutzer und Rechte", [(0, "kein Zugriff"), (1, "eigene Löschgruppen"), (2, "alle verwalten")],
+     "Eigene Löschgruppen: legt Benutzer nur für die eigenen Löschgruppen an und vergibt höchstens die eigenen Rechte; "
+     "Administratoren, Einstellungen und Sicherung bleiben tabu. Alle verwalten: Administrator, sieht immer alle Löschgruppen."),
 ]
 PRESETS = {
     "admin": {"tenants": 2, "sources": 2, "rules": 2, "logs": 1, "users": 2, "send": True},
+    "unitadmin": {"tenants": 1, "sources": 2, "rules": 2, "logs": 1, "users": 1, "send": True},
     "editor": {"tenants": 1, "sources": 2, "rules": 2, "logs": 1, "users": 0, "send": True},
     "viewer": {"tenants": 1, "sources": 1, "rules": 1, "logs": 1, "users": 0, "send": False},
 }
-ROLE_NAMES = {"admin": "Administrator", "editor": "Bearbeiter", "viewer": "Betrachter"}
+ROLE_NAMES = {"admin": "Administrator", "unitadmin": "Löschgruppen-Verwalter", "editor": "Bearbeiter", "viewer": "Betrachter"}
 ROLE_HINTS = {
     "admin": "darf alles",
+    "unitadmin": "wie Bearbeiter, verwaltet zusätzlich die Benutzer der eigenen Löschgruppen",
     "editor": "pflegt Quellen und Regeln und darf senden, aber nichts an Schlüsseln und Benutzern ändern",
     "viewer": "darf nur ansehen",
 }
@@ -67,6 +70,49 @@ def tenant_ids(user) -> set[int]:
 
 def allowed(user, tenant_id: int) -> bool:
     return sees_all(user) or tenant_id in tenant_ids(user)
+
+
+def is_admin(user) -> bool:
+    return perms_of(user)["users"] == 2
+
+
+def scope_of(user, all_ids: set[int]) -> set[int]:
+    """Die Löschgruppen, für die jemand Benutzer verwalten darf."""
+    return set(all_ids) if sees_all(user) else tenant_ids(user) & set(all_ids)
+
+
+def manages(actor, target, all_ids: set[int]) -> bool:
+    """Darf actor den Benutzer target bearbeiten, einladen oder löschen?
+
+    Administratoren dürfen alles. Wer nur die eigenen Löschgruppen verwaltet, darf keine Administratoren anfassen und
+    nur Benutzer, deren Löschgruppen alle in seinem eigenen Bereich liegen. Sich selbst bearbeitet man unter „Mein Konto“.
+    """
+    level = perms_of(actor)["users"]
+    if level == 2:
+        return True
+    if level < 1 or target.id == actor.id or is_admin(target):
+        return False
+    if sees_all(target):
+        return sees_all(actor)
+    own = tenant_ids(target)
+    return bool(own) and own <= scope_of(actor, all_ids)
+
+
+def limit_to(actor, perms: dict) -> list[str]:
+    """Prüft, ob actor diese Rechte vergeben darf. Gibt die Bereiche zurück, in denen er mehr vergeben will, als er selbst hat."""
+    mine = perms_of(actor)
+    if mine["users"] == 2:
+        return []
+    too_much = [label for area, label, _l, _h in AREAS if perms[area] > mine[area]]
+    if perms["send"] and not mine["send"]:
+        too_much.append("Von Hand an DIVERA senden")
+    return too_much
+
+
+def grantable_levels(actor) -> dict:
+    """Je Bereich die Stufen, die actor im Benutzerformular anbieten darf."""
+    mine = perms_of(actor)
+    return {area: [(v, t) for v, t in levels if mine["users"] == 2 or v <= mine[area]] for area, _l, levels, _h in AREAS}
 
 
 def role_of(user) -> str:

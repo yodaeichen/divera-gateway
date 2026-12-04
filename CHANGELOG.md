@@ -2,6 +2,18 @@
 
 Die Versionsnummer steht in `app/version.py` und wird unten auf jeder Seite des Gateways angezeigt.
 
+## 2.8.0
+
+- **Benutzer der eigenen Löschgruppen verwalten:** Der Bereich „Benutzer und Rechte" hat die neue Stufe
+  „eigene Löschgruppen", dazu die Rolle „Löschgruppen-Verwalter" (wie Bearbeiter, plus Benutzerverwaltung).
+  Ein solcher Verwalter
+  - sieht unter „Benutzer" nur Benutzer, die ausschließlich in seinen Löschgruppen arbeiten
+  - legt neue Benutzer nur für seine Löschgruppen an, nie für „alle Löschgruppen"
+  - vergibt höchstens die Rechte, die er selbst hat, nie „alle verwalten"
+  - kann Administratoren, Benutzer weiterer Löschgruppen und sich selbst weder bearbeiten noch löschen oder einladen
+  - hat keinen Zugriff auf Einstellungen, Sicherung und allgemeine Einträge des Systemprotokolls
+- Die bisherige Stufe „verwalten" heißt jetzt „alle verwalten"; bestehende Rechte bleiben unverändert
+
 ## 2.7.0
 
 - **Termine: Zeilen in der Vorschau bearbeiten.** Nach dem Hochladen hat jede Zeile der Vorschau einen Knopf

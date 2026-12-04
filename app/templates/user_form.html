@@ -11,7 +11,7 @@
   <p class="hint">Für die Einladung und für einen neuen Link, falls das Passwort vergessen wurde. Kann leer bleiben.</p>
   {% if not editing %}
   <label class="check"><input type="checkbox" name="send_invite" {{ 'checked' if mail_ready else 'disabled' }}> Einladung per E-Mail senden</label>
-  <p class="hint">{% if mail_ready %}Der Benutzer bekommt seinen Benutzernamen und einen Einmal-Link, über den er sein Passwort selbst festlegt. Das Passwortfeld unten kann dann leer bleiben.{% else %}Der E-Mail-Versand ist noch nicht eingerichtet. Trage zuerst unter <a href="/settings">Einstellungen</a> einen Mailserver ein.{% endif %}</p>
+  <p class="hint">{% if mail_ready %}Der Benutzer bekommt seinen Benutzernamen und einen Einmal-Link, über den er sein Passwort selbst festlegt. Das Passwortfeld unten kann dann leer bleiben.{% elif restricted %}Der E-Mail-Versand ist noch nicht eingerichtet; das muss ein Administrator unter „Einstellungen“ erledigen.{% else %}Der E-Mail-Versand ist noch nicht eingerichtet. Trage zuerst unter <a href="/settings">Einstellungen</a> einen Mailserver ein.{% endif %}</p>
   {% endif %}
   <label>{{ 'Neues Passwort' if editing else 'Passwort' }}</label>
   <input type="password" name="password" minlength="12" autocomplete="new-password">
@@ -23,26 +23,28 @@
   <label>Rolle als Vorlage</label>
   <select id="preset" data-presets='{{ presets|tojson }}'>
     <option value="">Einzelrechte wie unten eingestellt</option>
-    {% for key, name in role_names.items() %}<option value="{{ key }}" {{ 'selected' if tperms == presets[key] }}>{{ name }}: {{ role_hints[key] }}</option>{% endfor %}
+    {% for key, name in role_names.items() if key in presets %}<option value="{{ key }}" {{ 'selected' if tperms == presets[key] }}>{{ name }}: {{ role_hints[key] }}</option>{% endfor %}
   </select>
-  <p class="hint">Eine Rolle füllt die Einzelrechte darunter aus. Du kannst sie danach einzeln anpassen; gespeichert wird immer das, was unten steht.</p>
+  <p class="hint">Eine Rolle füllt die Einzelrechte darunter aus. Du kannst sie danach einzeln anpassen; gespeichert wird immer das, was unten steht.{% if restricted %} Angeboten wird nur, was du selbst hast.{% endif %}</p>
   <table style="margin-top:12px">
     <tr><th>Bereich</th><th>Zugriff</th><th>Bedeutung</th></tr>
     {% for area, label, levels, hint in areas %}
     <tr><td><strong>{{ label }}</strong></td>
-      <td><select name="p_{{ area }}" class="perm">{% for value, text in levels %}<option value="{{ value }}" {{ 'selected' if tperms[area] == value }}>{{ text }}</option>{% endfor %}</select></td>
+      <td><select name="p_{{ area }}" class="perm">{% for value, text in allowed_levels[area] %}<option value="{{ value }}" {{ 'selected' if tperms[area] == value }}>{{ text }}</option>{% endfor %}</select></td>
       <td class="detail">{{ hint }}</td></tr>
     {% endfor %}
     <tr><td><strong>Von Hand an DIVERA senden</strong></td>
-      <td><label class="check"><input type="checkbox" name="p_send" class="perm" {{ 'checked' if tperms.send }}> erlaubt</label></td>
+      <td><label class="check"><input type="checkbox" name="p_send" class="perm" {{ 'checked' if tperms.send }} {{ 'disabled' if restricted and not perm.send }}> erlaubt</label></td>
       <td class="detail">{{ send_hint }}</td></tr>
   </table>
 </div>
 
 <div class="card">
   <h2>Löschgruppen</h2>
-  <label class="check"><input type="checkbox" name="all_tenants" id="all-tenants" {{ 'checked' if t_all }}> Alle Löschgruppen, auch künftig angelegte</label>
-  <p class="hint">Ohne diesen Haken sieht der Benutzer nur die unten angekreuzten Löschgruppen mit ihren Quellen, Regeln und Protokolleinträgen. Alle anderen sind für ihn unsichtbar. Wer Benutzer und Rechte verwalten darf, sieht immer alle Löschgruppen.</p>
+  {% if may_all %}<label class="check"><input type="checkbox" name="all_tenants" id="all-tenants" {{ 'checked' if t_all }}> Alle Löschgruppen, auch künftig angelegte</label>
+  <p class="hint">Ohne diesen Haken sieht der Benutzer nur die unten angekreuzten Löschgruppen mit ihren Quellen, Regeln und Protokolleinträgen. Alle anderen sind für ihn unsichtbar. Wer „Benutzer und Rechte: alle verwalten“ hat, sieht immer alle Löschgruppen.</p>
+  {% else %}<input type="checkbox" name="all_tenants" id="all-tenants" hidden disabled>
+  <p class="hint">Der Benutzer sieht nur die angekreuzten Löschgruppen. Angeboten werden die Löschgruppen, die du selbst verwaltest.</p>{% endif %}
   <div class="picklist" id="tenant-list">
     {% for t in tenants %}<label class="check"><input type="checkbox" name="tenant" value="{{ t.id }}" {{ 'checked' if t.id in t_ids }}> {{ t.name }}</label>
     {% else %}<span class="hint">Noch keine Löschgruppe angelegt.</span>{% endfor %}
@@ -61,5 +63,5 @@
   {% else %}<p class="hint">Der E-Mail-Versand ist noch nicht eingerichtet (<a href="/settings">Einstellungen</a>).</p>{% endif %}
 </div>
 {% endif %}
-<script src="/static/users.js?v=16" defer></script>
+<script src="/static/users.js?v=17" defer></script>
 {% endblock %}

@@ -1422,45 +1422,76 @@ async def send_invite(request: Request, db: Session, target: m.User, inviter: m.
     return ""
 
 
+def all_tenant_ids(db: Session) -> set[int]:
+    return set(db.scalars(select(m.Tenant.id)))
+
+
+def managed_user(db: Session, actor: m.User, uid: int) -> m.User:
+    """Ein Benutzer, den actor verwalten darf. Andere sind für ihn nicht vorhanden."""
+    target = need(db.get(m.User, uid))
+    if not access.manages(actor, target, all_tenant_ids(db)):
+        raise HTTPException(404, "Nicht gefunden")
+    return target
+
+
 def user_form_page(request, user, db, target, **extra):
     extra.setdefault("mail_ready", mailer.configured(mailer.load(db)))
     perms = access.perms_of(target) if target is not None and target.id else dict(access.PRESETS["viewer"])
-    return page(request, "user_form.html", user, target=target, tperms=perms, areas=access.AREAS, presets=access.PRESETS,
-                role_names=access.ROLE_NAMES, role_hints=access.ROLE_HINTS, send_hint=access.SEND_HINT,
-                tenants=db.scalars(select(m.Tenant).order_by(m.Tenant.name)).all(),
+    admin = access.is_admin(user)
+    scope = access.scope_of(user, all_tenant_ids(db))
+    presets = {key: value for key, value in access.PRESETS.items() if not access.limit_to(user, value)}
+    return page(request, "user_form.html", user, target=target, tperms=perms, areas=access.AREAS, presets=presets,
+                allowed_levels=access.grantable_levels(user), role_names=access.ROLE_NAMES, role_hints=access.ROLE_HINTS, send_hint=access.SEND_HINT,
+                tenants=[t for t in db.scalars(select(m.Tenant).order_by(m.Tenant.name)) if admin or t.id in scope],
+                may_all=access.sees_all(user), restricted=not admin,
                 t_all=access.sees_all(target) if target is not None and target.id else False,
                 t_ids=access.tenant_ids(target) if target is not None and target.id else set(), **extra)
 
 
 @app.get("/users")
-def users_view(request: Request, db: Session = Depends(get_db), user: m.User = Depends(allow("users:2"))):
+def users_view(request: Request, db: Session = Depends(get_db), user: m.User = Depends(allow("users:1"))):
     names = {t.id: t.name for t in db.scalars(select(m.Tenant))}
-    now = m.utcnow()
+    ids, now = set(names), m.utcnow()
     rows = [{"user": u, "role": access.role_of(u), "all": access.sees_all(u),
              "pending": bool(u.invite_hash and u.invite_expires and u.invite_expires > now and not u.last_login),
-             "tenants": [names[i] for i in sorted(access.tenant_ids(u)) if i in names]}
-            for u in db.scalars(select(m.User).order_by(m.User.username))]
-    return page(request, "users.html", user, rows=rows)
+             "tenants": [names[i] for i in sorted(access.tenant_ids(u)) if i in names], "editable": access.manages(user, u, ids)}
+            for u in db.scalars(select(m.User).order_by(m.User.username)) if u.id == user.id or access.manages(user, u, ids)]
+    return page(request, "users.html", user, rows=rows, restricted=not access.is_admin(user),
+                scope_names=[names[i] for i in sorted(access.scope_of(user, ids))])
 
 
 @app.get("/users/new")
-def users_new(request: Request, db: Session = Depends(get_db), user: m.User = Depends(allow("users:2"))):
+def users_new(request: Request, db: Session = Depends(get_db), user: m.User = Depends(allow("users:1"))):
     return user_form_page(request, user, db, None)
 
 
 @app.get("/users/{uid}/edit")
-def users_edit(uid: int, request: Request, db: Session = Depends(get_db), user: m.User = Depends(allow("users:2"))):
-    return user_form_page(request, user, db, need(db.get(m.User, uid)))
+def users_edit(uid: int, request: Request, db: Session = Depends(get_db), user: m.User = Depends(allow("users:1"))):
+    return user_form_page(request, user, db, managed_user(db, user, uid))
 
 
 @app.post("/users/save")
-async def users_save(request: Request, db: Session = Depends(get_db), user: m.User = Depends(allow("users:2"))):
+async def users_save(request: Request, db: Session = Depends(get_db), user: m.User = Depends(allow("users:1"))):
     form = await read_form(request)
     password = str(form.get("password", ""))
     email = text(form, "email", 200)
     invite = "send_invite" in form
-    target = need(db.get(m.User, int(form["id"]))) if form.get("id") else None
+    target = managed_user(db, user, int(form["id"])) if form.get("id") else None
     back = f"/users/{target.id}/edit" if target else "/users/new"
+    perms, everything, ids = access.from_form(form)
+    if not access.is_admin(user):   # Verwalter der eigenen Löschgruppen: nur eigene Löschgruppen, höchstens eigene Rechte
+        too_much = access.limit_to(user, perms)
+        if too_much:
+            flash(request, "Nicht gespeichert: Du kannst höchstens die Rechte vergeben, die du selbst hast. Zu hoch: " + ", ".join(too_much) + ".", "err")
+            return go(back)
+        chosen = {int(i) for i in ids.split(",") if i}
+        scope = access.scope_of(user, all_tenant_ids(db))
+        if everything and not access.sees_all(user):
+            flash(request, "Nicht gespeichert: „Alle Löschgruppen“ darfst du nicht vergeben.", "err")
+            return go(back)
+        if not everything and (not chosen or not chosen <= scope):
+            flash(request, "Nicht gespeichert: Bitte mindestens eine deiner eigenen Löschgruppen ankreuzen.", "err")
+            return go(back)
     if email and not mailer.valid_address(email):
         flash(request, "Die E-Mail-Adresse ist ungültig.", "err")
         return go(back)
@@ -1487,7 +1518,6 @@ async def users_save(request: Request, db: Session = Depends(get_db), user: m.Us
     elif password:
         target.password_hash = sec.hash_password(password)
     target.email = email
-    perms, everything, ids = access.from_form(form)
     target.perms, target.all_tenants, target.tenant_ids = json.dumps(perms), everything, ids
     db.add(target)
     db.flush()
@@ -1511,10 +1541,10 @@ async def users_save(request: Request, db: Session = Depends(get_db), user: m.Us
 
 
 @app.post("/users/{uid}/invite")
-async def users_invite(uid: int, request: Request, db: Session = Depends(get_db), user: m.User = Depends(allow("users:2"))):
+async def users_invite(uid: int, request: Request, db: Session = Depends(get_db), user: m.User = Depends(allow("users:1"))):
     """Schickt einem Benutzer (erneut) einen Link, mit dem er sein Passwort selbst festlegt."""
     await read_form(request)
-    target = need(db.get(m.User, uid))
+    target = managed_user(db, user, uid)
     if not target.email:
         flash(request, "Bei diesem Benutzer ist keine E-Mail-Adresse hinterlegt.", "err")
     else:
@@ -1646,12 +1676,12 @@ async def settings_save(request: Request, db: Session = Depends(get_db), user: m
 
 
 @app.post("/users/{uid}/delete")
-async def users_delete(uid: int, request: Request, db: Session = Depends(get_db), user: m.User = Depends(allow("users:2"))):
+async def users_delete(uid: int, request: Request, db: Session = Depends(get_db), user: m.User = Depends(allow("users:1"))):
     await read_form(request)
     if uid == user.id:
         flash(request, "Du kannst dich nicht selbst löschen.", "err")
     else:
-        removed = need(db.get(m.User, uid))
+        removed = managed_user(db, user, uid)
         syslog.note(db, "warnung", "Benutzer", f"Benutzer „{removed.username}“ gelöscht", actor=user.username)
         db.delete(removed)
         db.commit()

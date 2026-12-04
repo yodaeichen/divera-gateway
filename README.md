@@ -370,10 +370,14 @@ Unter „Benutzer" legst du Konten an und vergibst Rechte je Bereich:
 | Quellen | kein Zugriff, nur sehen, bearbeiten |
 | Regeln | kein Zugriff, nur sehen, bearbeiten |
 | Protokoll | kein Zugriff, sehen |
-| Benutzer und Rechte | kein Zugriff, verwalten |
+| Benutzer und Rechte | kein Zugriff, eigene Löschgruppen, alle verwalten |
 | Von Hand an DIVERA senden | erlaubt oder nicht |
 
-- **Rollen als Vorlage:** Administrator, Bearbeiter und Betrachter füllen die Einzelrechte aus; danach lässt sich jedes Recht einzeln ändern.
+- **Rollen als Vorlage:** Administrator, Löschgruppen-Verwalter, Bearbeiter und Betrachter füllen die Einzelrechte aus; danach lässt sich jedes Recht einzeln ändern.
+- **Löschgruppen-Verwalter** (Benutzer und Rechte: „eigene Löschgruppen"): pflegt die Zugänge seiner Löschgruppen selbst.
+  Er sieht nur Benutzer, die ausschließlich in seinen Löschgruppen arbeiten, kann neue Benutzer nur für diese
+  Löschgruppen anlegen und höchstens die Rechte vergeben, die er selbst hat. Administratoren, Benutzer mit weiteren
+  Löschgruppen, Einstellungen und Sicherung bleiben für ihn unsichtbar. Seine eigenen Rechte ändert er nicht selbst.
 - **Löschgruppen:** Ohne den Haken „Alle Löschgruppen" sieht ein Benutzer nur die angekreuzten Löschgruppen samt Quellen, Regeln und Protokoll.
 - **Schutz vor Aussperren:** Der letzte Benutzer mit Rechteverwaltung lässt sich weder herabstufen noch löschen.
 - **Eigenes Passwort:** Jeder ändert es unter „Mein Konto".

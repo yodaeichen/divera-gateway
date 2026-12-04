@@ -19,7 +19,7 @@
 {% if user %}
 <header>
   <a class="brand" href="/"><img src="/static/icons/logo-96.png" width="34" height="34" alt=""><span class="name">DIVERA <span>Gateway</span><small>powered by yodaeichen</small></span></a>
-  <nav><a href="/">Start</a>{% if perm.send %}<a href="/alarms">Alarme</a><a href="/news">Mitteilungen</a><a href="/events">Termine</a>{% endif %}<a href="/tenants">Löschgruppen</a>{% if perm.logs %}<a href="/logs">Protokoll</a>{% endif %}{% if perm.users == 2 %}<a href="/users">Benutzer</a><a href="/settings">Einstellungen</a>{% endif %}<a href="/account">Mein Konto</a><a href="/help">Hilfe</a></nav>
+  <nav><a href="/">Start</a>{% if perm.send %}<a href="/alarms">Alarme</a><a href="/news">Mitteilungen</a><a href="/events">Termine</a>{% endif %}<a href="/tenants">Löschgruppen</a>{% if perm.logs %}<a href="/logs">Protokoll</a>{% endif %}{% if perm.users >= 1 %}<a href="/users">Benutzer</a>{% endif %}{% if perm.users == 2 %}<a href="/settings">Einstellungen</a>{% endif %}<a href="/account">Mein Konto</a><a href="/help">Hilfe</a></nav>
   <a class="sponsor" href="https://github.com/sponsors/yodaeichen" target="_blank" rel="noopener noreferrer" title="Das Projekt auf GitHub unterstützen"><span class="heart">&#9829;</span> Sponsor</a>
   <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Abmelden ({{ user.username }})</button></form>
 </header>
