@@ -2,6 +2,13 @@
 
 Die Versionsnummer steht in `app/version.py` und wird unten auf jeder Seite des Gateways angezeigt.
 
+## 2.8.1
+
+- **Abhängigkeiten:** `opentelemetry-api` ist auf Versionen unter 1.46 begrenzt. Mit FastAPI 0.165 und
+  opentelemetry-api 1.46 scheitert sonst jede Anfrage mit einem `TypeError`. Betroffen waren Neuinstallationen und die
+  automatische Prüfung auf GitHub; ein bestehender Container behält beim Update seine installierten Versionen
+- Automatische Prüfung auf GitHub: `actions/checkout@v5` und `actions/setup-python@v6` (laufen auf Node.js 24 statt 20)
+
 ## 2.8.0
 
 - **Benutzer der eigenen Löschgruppen verwalten:** Der Bereich „Benutzer und Rechte" hat die neue Stufe
