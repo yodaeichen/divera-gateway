@@ -1050,7 +1050,7 @@ async def source_reset(sid: int, request: Request, db: Session = Depends(get_db)
             flash(request, "Der Zeitpunkt muss in der Vergangenheit liegen.", "err")
             return go(f"/sources/{sid}/reset")
         stamp = start.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        source.state = json.dumps({"since": stamp, "seen": []} if source.type == "m365" else {"rewind": stamp})
+        source.state = json.dumps({"since": stamp, "floor": stamp, "recent": {}} if source.type == "m365" else {"rewind": stamp})
         what = f"liest Nachrichten ab {start.strftime('%d.%m.%Y %H:%M')} erneut"
     else:
         source.state, what = "{}", "beginnt ab jetzt neu"

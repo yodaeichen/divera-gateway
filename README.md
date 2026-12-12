@@ -405,6 +405,8 @@ Meldungen erfolgreich oder fehlgeschlagen sind.
   in diesem Moment ab, geht diese eine Nachricht verloren, statt doppelt zu alarmieren.
 - **Jede Nachricht genau einmal:** Das Gateway merkt sich je Quelle, bis wohin es gelesen hat, und übergibt jede
   Nachricht einmal, egal wie alt sie beim Abruf ist. Nach einem Ausfall wird also nachgeholt, was in der Zwischenzeit kam.
+  Bei Microsoft 365 schaut jeder Abruf zusätzlich 30 Minuten zurück (`M365_OVERLAP_MIN`), damit eine Mail, die erst
+  verspätet im Ordner auftaucht (etwa durch eine Posteingangsregel), nicht übersprungen wird.
 - **Höchstalter (optional):** Bei einer Quelle lässt sich ein Höchstalter in Minuten einstellen. Ältere Nachrichten
   werden dann nur als „veraltet" protokolliert. Sinnvoll für Quellen, die Alarme auslösen.
 - **Nachsenden:** Bei jeder Postfach-Quelle zeigt „Nachsenden" die letzten Nachrichten mit der Regel, die greift.

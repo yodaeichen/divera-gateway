@@ -2,6 +2,17 @@
 
 Die Versionsnummer steht in `app/version.py` und wird unten auf jeder Seite des Gateways angezeigt.
 
+## 2.8.2
+
+- **Fehler behoben: Bei zwei Mails kurz nacheinander konnte die frühere verloren gehen (Microsoft 365).**
+  Microsoft ordnet Mails nach ihrem Eingang im Postfach. Taucht die früher eingegangene Mail erst nach der späteren im
+  überwachten Ordner auf, etwa weil eine Posteingangsregel sie mit Verzögerung verschiebt, suchte der nächste Abruf erst
+  ab der späteren und übersprang sie für immer. Jetzt schaut jeder Abruf 30 Minuten zurück und überspringt nur, was er
+  in diesem Zeitraum schon geliefert hat. Doppelte Übergaben verhindert weiterhin zusätzlich die Liste der verarbeiteten
+  Nachrichten. Der Rückblick lässt sich über `M365_OVERLAP_MIN` einstellen
+- Vor dem Einrichten oder Zurücksetzen einer Quelle wird nie gesucht; der erste Abruf nach dem Update sucht wie bisher
+- IMAP-Postfächer waren nicht betroffen: Dort bekommt eine verschobene Mail eine neue, höhere Nummer
+
 ## 2.8.1
 
 - **Abhängigkeiten:** `opentelemetry-api` ist auf Versionen unter 1.46 begrenzt. Mit FastAPI 0.165 und

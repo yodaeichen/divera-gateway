@@ -1525,20 +1525,44 @@ with TestClient(app, base_url="http://testserver") as c:
     keep_body, sources._graph_body = sources._graph_body, lambda cfg, item: "T"
     sources._graph_messages = lambda cfg, params, limit=50: [x for x in inbox if x["receivedDateTime"] >= params["$filter"].split(" ge ")[1]]
     msgs0, st = sources.poll_m365({}, {})
-    assert msgs0 == [] and st["seen"] == [] and st["since"].endswith("Z"), "erster Lauf merkt nur den Startpunkt"
-    st = {"since": "2026-11-01T10:00:00Z", "seen": []}
+    assert msgs0 == [] and st["recent"] == {} and st["since"].endswith("Z") and st["floor"] == st["since"], "erster Lauf merkt nur den Startpunkt"
+    st = {"since": "2026-11-01T10:00:00Z", "floor": "2026-11-01T10:00:00Z", "recent": {}}
     inbox[:] = [gm("A", "2026-11-01T10:00:05Z"), gm("B", "2026-11-01T10:00:09Z"), gm("C", "2026-11-01T10:00:09Z")]
     got, st = sources.poll_m365({}, st)
-    assert [x["id"] for x in got] == ["A", "B", "C"] and st == {"since": "2026-11-01T10:00:09Z", "seen": ["B", "C"]}
+    assert [x["id"] for x in got] == ["A", "B", "C"] and st["since"] == "2026-11-01T10:00:09Z" and set(st["recent"]) == {"A", "B", "C"}
     got, st2 = sources.poll_m365({}, st)
-    assert got == [] and st2 == st, "ohne neue Mail wird nichts erneut geliefert, auch nach Wochen nicht"
+    assert got == [] and st2 == st, "ohne neue Mail wird nichts erneut geliefert"
     inbox.append(gm("D", "2026-11-01T10:00:09Z")); inbox.append(gm("E", "2026-11-20T08:00:00Z"))
     got, st = sources.poll_m365({}, st)
-    assert [x["id"] for x in got] == ["D", "E"] and st == {"since": "2026-11-20T08:00:00Z", "seen": ["E"]}
+    assert [x["id"] for x in got] == ["D", "E"] and st["since"] == "2026-11-20T08:00:00Z" and st["recent"] == {"E": "2026-11-20T08:00:00Z"}
+    got, st = sources.poll_m365({}, st)
+    assert got == [], "auch nach Wochen nicht"
     got, st = sources.poll_m365({}, {"since": "2026-11-01T10:00:09Z"})   # Stand aus einer älteren Version ohne "seen"
-    assert [x["id"] for x in got] == ["E"] and st["seen"] == ["E"], "beim Umstieg wird die zuletzt gelesene Nachricht nicht noch einmal übergeben"
-    got, _ = sources.poll_m365({}, {"since": "2026-11-01T10:00:00Z", "seen": []})   # nach einem Zurücksetzen
+    assert [x["id"] for x in got] == ["E"] and list(st["recent"]) == ["E"], "beim Umstieg wird die zuletzt gelesene Nachricht nicht noch einmal übergeben"
+    got, st_old = sources.poll_m365({}, {"since": "2026-11-01T10:00:09Z", "seen": ["B", "C"]})   # Stand aus 1.28 bis 2.8.1
+    assert [x["id"] for x in got] == ["D", "E"] and st_old["floor"] == "2026-11-01T10:00:09Z", "beim Umstieg sucht der erste Abruf wie bisher ab dem Lesestand"
+    got, _ = sources.poll_m365({}, {"since": "2026-11-01T10:00:00Z", "seen": []})   # nach einem Zurücksetzen (alte Form)
     assert [x["id"] for x in got] == ["A", "B", "C", "D", "E"]
+    got, _ = sources.poll_m365({}, {"since": "2026-11-01T10:00:00Z", "floor": "2026-11-01T10:00:00Z", "recent": {}})   # Zurücksetzen ab 2.8.2
+    assert [x["id"] for x in got] == ["A", "B", "C", "D", "E"]
+    # Zwei Mails kurz nacheinander, die frühere taucht erst später im Ordner auf (z. B. von einer Regel verschoben)
+    visible = [gm("L2", "2026-12-12T14:30:20Z")]
+    sources._graph_messages = lambda cfg, params, limit=50: [x for x in visible if x["receivedDateTime"] >= params["$filter"].split(" ge ")[1]]
+    st = {"since": "2026-12-12T14:00:00Z", "floor": "2026-11-01T00:00:00Z", "recent": {}}
+    got, st = sources.poll_m365({}, st)
+    assert [x["id"] for x in got] == ["L2"] and st["since"] == "2026-12-12T14:30:20Z"
+    visible.insert(0, gm("L1", "2026-12-12T14:30:05Z"))
+    got, st = sources.poll_m365({}, st)
+    assert [x["id"] for x in got] == ["L1"], "die frühere Mail geht nicht verloren"
+    got, st = sources.poll_m365({}, st)
+    assert got == [] and set(st["recent"]) == {"L1", "L2"}, "und keine wird doppelt geliefert"
+    visible.append(gm("L0", "2026-12-12T13:55:00Z"))   # mehr als 30 Minuten zu spät: liegt außerhalb des Rückblicks
+    visible.append(gm("L3", "2026-12-12T15:40:00Z"))
+    got, st = sources.poll_m365({}, st)
+    assert [x["id"] for x in got] == ["L3"] and set(st["recent"]) == {"L3"}, "Altes fällt aus dem Gedächtnis, Neues kommt"
+    sources._graph_messages = lambda cfg, params, limit=50: [x for x in inbox if x["receivedDateTime"] >= params["$filter"].split(" ge ")[1]]
+    got, _ = sources.poll_m365({}, {"since": "2026-11-20T08:10:00Z", "floor": "2026-11-20T08:05:00Z", "recent": {}})
+    assert got == [], "vor Einrichtung oder Zurücksetzen der Quelle wird nie gesucht"
     sources._graph_messages, sources._graph_token, sources._graph_body = keep_graph, keep_token, keep_body
 
     # Zeitüberschreitung bei Microsoft: erst wiederholen, dann verständliche Meldung
@@ -1584,7 +1608,7 @@ with TestClient(app, base_url="http://testserver") as c:
             if hiccup["n"] == 1:           # einmal 502, dann geht es
                 bad = _R4({}); bad.status_code = 502; return bad
             return _R4({"body": {"content": " Voller Text P1 "}})
-        if str(params4.get("$filter", "")).endswith("2026-11-02T10:00:00Z"):   # Microsoft liefert nur, was zum Filter passt
+        if str(params4.get("$filter", "")).split(" ge ")[-1] > "2026-11-01T10:00:00Z":   # Microsoft liefert nur, was zum Filter passt
             return _R4({"value": [dict(gm("P2", "2026-11-02T10:00:00Z"), bodyPreview="Anfang P2")]})
         if url.endswith("/messages/gP2"):  # diese Nachricht lässt sich nie laden
             bad = _R4({}); bad.status_code = 502; return bad
@@ -1678,7 +1702,7 @@ with TestClient(app, base_url="http://testserver") as c:
     assert "liest Nachrichten ab 01.11.2026 11:00 erneut" in rr.text
     with m.SessionLocal() as db:
         s1 = db.get(m.Source, 1)
-        assert json.loads(s1.state) == {"since": "2026-11-01T10:00:00Z", "seen": []} and s1.last_poll is None, s1.state   # 11:00 Berlin = 10:00 UTC
+        assert json.loads(s1.state) == {"since": "2026-11-01T10:00:00Z", "floor": "2026-11-01T10:00:00Z", "recent": {}} and s1.last_poll is None, s1.state   # 11:00 Berlin = 10:00 UTC
         assert db.query(m.Processed).filter_by(source_id=1).count() == 0 and db.query(m.Processed).filter_by(source_id=2).count() >= 1
     assert sysrows(category="Quelle")[-1][:3] == ("warnung", "Quelle", "Lesestand von „Leitstelle“ zurückgesetzt: liest Nachrichten ab 01.11.2026 11:00 erneut")
     # zurückgesetzt und abgerufen: die schon einmal übergebene Nachricht läuft noch einmal durch die Regeln

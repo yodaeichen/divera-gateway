@@ -191,29 +191,55 @@ def _graph_body(cfg: dict, item: dict) -> str:
     return (item.get("bodyPreview") or "").strip()
 
 
+OVERLAP_MINUTES = int(os.environ.get("M365_OVERLAP_MIN", "30"))  # so weit schaut jeder Abruf zurück, siehe poll_m365
+
+
+def _stamp(value: dt.datetime) -> str:
+    return value.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _minus(stamp: str, minutes: int) -> str:
+    return _stamp(dt.datetime.fromisoformat(stamp.replace("Z", "+00:00")) - dt.timedelta(minutes=minutes))
+
+
 def poll_m365(cfg: dict, state: dict) -> tuple[list[dict], dict]:
-    """Holt alles ab dem gemerkten Zeitpunkt. Was bei genau diesem Zeitpunkt schon gelesen wurde, steht in state["seen"]
-    und wird nicht noch einmal geliefert: So wird jede Nachricht genau einmal übergeben, egal wie alt sie ist."""
+    """Holt neue Nachrichten genau einmal.
+
+    Microsoft ordnet nach dem Eingang im Postfach (receivedDateTime). Eine Nachricht kann aber erst Sekunden oder
+    Minuten später im überwachten Ordner auftauchen, etwa wenn eine Posteingangsregel sie verschiebt. Kommen zwei Mails
+    kurz nacheinander, ist so manchmal die spätere zuerst im Ordner. Würde der nächste Abruf erst ab der spätesten
+    gelesenen Mail suchen, bliebe die frühere für immer liegen. Deshalb schaut jeder Abruf OVERLAP_MINUTES zurück und
+    überspringt, was er in diesem Zeitraum schon geliefert hat (state["recent"]: Kennung -> Eingang).
+    Vor state["floor"] (Einrichtung oder Zurücksetzen der Quelle) wird nie gesucht.
+    """
     if "since" not in state:
         _graph_token(cfg)  # Zugang prüfen, Startpunkt merken
-        return [], {"since": _now().strftime("%Y-%m-%dT%H:%M:%SZ"), "seen": []}
+        start = _stamp(_now())
+        return [], {"since": start, "floor": start, "recent": {}}
+    since = state["since"]
+    floor = state.get("floor") or since   # Stand aus einer Version vor 2.8.2: der erste Abruf sucht wie bisher ab "since"
+    recent = dict(state.get("recent") or {})
+    legacy = "seen" not in state and "recent" not in state  # Stand vor 1.28: was bis "since" einging, gilt als gelesen
+    for key in state.get("seen") or []:
+        recent.setdefault(key, since)
+    lower = max(floor, _minus(since, OVERLAP_MINUTES))
     raw = _graph_messages(cfg, {
-        "$filter": f"receivedDateTime ge {state['since']}",
+        "$filter": f"receivedDateTime ge {lower}",
         "$orderby": "receivedDateTime asc",
         "$top": str(PAGE_SIZE),
         "$select": "id,internetMessageId,subject,from,bodyPreview,receivedDateTime,hasAttachments",
-    })
-    seen = set(state.get("seen") or [])
-    legacy = "seen" not in state  # Stand aus einer Version vor 1.28: was genau zum gemerkten Zeitpunkt einging, gilt als gelesen
-    newest, at_newest, messages = state["since"], list(state.get("seen") or []), []
+    }, limit=MAX_PER_POLL + len(recent))
+    newest, messages = since, []
     for item in raw:
         received = item.get("receivedDateTime", "")
         key = item.get("internetMessageId") or item["id"]
-        if key in seen:
+        if key in recent or (received and received < lower):
             continue
-        if legacy and received == state["since"]:
-            at_newest.append(key)
+        if legacy and received <= since:
+            recent[key] = received
             continue
+        if len(messages) >= MAX_PER_POLL:
+            break  # der Rest kommt beim nächsten Abruf
         ts = dt.datetime.fromisoformat(received.replace("Z", "+00:00")) if received else _now()
         messages.append({
             "id": key,
@@ -222,11 +248,12 @@ def poll_m365(cfg: dict, state: dict) -> tuple[list[dict], dict]:
             "body": _graph_body(cfg, item),
             "date": received, "ts": ts, "attachments": _lazy_graph(cfg, item),
         })
+        recent[key] = received or since
         if received and received > newest:
-            newest, at_newest = received, [key]
-        elif received == newest:
-            at_newest.append(key)
-    return messages, {"since": newest, "seen": at_newest[-200:]}
+            newest = received
+    cutoff = _minus(newest, OVERLAP_MINUTES)
+    recent = dict(sorted(((k, v) for k, v in recent.items() if v >= cutoff), key=lambda kv: kv[1])[-1000:])
+    return messages, {"since": newest, "floor": floor, "recent": recent}
 
 
 def _naive_utc(value: dt.datetime) -> dt.datetime:
