@@ -2,6 +2,12 @@
 
 Die Versionsnummer steht in `app/version.py` und wird unten auf jeder Seite des Gateways angezeigt.
 
+## 2.8.3
+
+- **Sicherheit:** Ein neues Passwort beendet jetzt alle anderen Anmeldungen dieses Benutzers sofort. Bisher blieben sie
+  bis zu 12 Stunden gültig, auch auf einem verlorenen Gerät. Wer sein eigenes Passwort ändert, bleibt dort angemeldet
+- Nach diesem Update müssen sich alle Benutzer einmal neu anmelden
+
 ## 2.8.2
 
 - **Fehler behoben: Bei zwei Mails kurz nacheinander konnte die frühere verloren gehen (Microsoft 365).**

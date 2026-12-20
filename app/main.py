@@ -103,7 +103,7 @@ def get_db():
 def current_user(request: Request, db: Session = Depends(get_db)) -> m.User:
     uid = request.session.get("uid")
     user = db.get(m.User, uid) if uid else None
-    if not user:
+    if not user or not hmac.compare_digest(str(request.session.get("pw", "")), sec.session_stamp(user.password_hash)):
         raise LoginRequired()
     now = m.utcnow()
     if user.last_seen is None or (now - user.last_seen).total_seconds() > 60:  # höchstens einmal je Minute schreiben
@@ -241,6 +241,7 @@ async def login(request: Request, db: Session = Depends(get_db)):
     db.commit()
     request.session.clear()
     request.session["uid"] = user.id
+    request.session["pw"] = sec.session_stamp(user.password_hash)
     return go("/")
 
 
@@ -1528,6 +1529,8 @@ async def users_save(request: Request, db: Session = Depends(get_db), user: m.Us
     syslog.note(db, "info", "Benutzer", f"Benutzer „{target.username}“ {'angelegt' if created else 'geändert'}",
                 f"Rolle: {access.role_of(target)}" + (", Passwort neu gesetzt" if password and not created else ""), actor=user.username)
     db.commit()
+    if target.id == user.id:  # wer sein eigenes Passwort ändert, bleibt angemeldet
+        request.session["pw"] = sec.session_stamp(target.password_hash)
     if invite:
         problem = await send_invite(request, db, target, user)
         if problem:
@@ -1738,6 +1741,7 @@ async def account_save(request: Request, db: Session = Depends(get_db), user: m.
         flash(request, "Das neue Passwort braucht mindestens 12 Zeichen.", "err")
     else:
         user.password_hash = sec.hash_password(str(form["password"]))
+        request.session["pw"] = sec.session_stamp(user.password_hash)
         db.add(user)
         syslog.note(db, "info", "Benutzer", f"{user.username} hat das eigene Passwort geändert", actor=user.username)
         db.commit()
