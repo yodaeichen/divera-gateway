@@ -480,7 +480,12 @@ gegen nachgebildete Antworten. Bei jedem Push führt ihn eine GitHub Action aus.
 
 ## Unterstützen
 
-Das Projekt wird in der Freizeit gepflegt. Wer es unterstützen möchte: [GitHub Sponsors](https://github.com/sponsors/yodaeichen)
+Dieses Projekt ist privat und für alle kostenlos, mit allen Funktionen. Wir entwickeln es in unserer Freizeit weiter und
+sind dafür auf Unterstützung angewiesen.
+
+Wer mag, hilft mit einem freiwilligen Beitrag über [GitHub Sponsors](https://github.com/sponsors/yodaeichen). Dafür gibt
+es keine Gegenleistung: keine Zusatzfunktionen, keinen bevorzugten Support und keinen Anspruch auf Weiterentwicklung.
+Eine Spendenquittung können wir nicht ausstellen.
 
 ## Lizenz
 
