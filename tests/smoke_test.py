@@ -538,7 +538,11 @@ with TestClient(app, base_url="http://testserver") as c:
     stest = v.post("/sources/2/test", data={"csrf": vt}).text
     assert "Letzter Empfang" in stest and "Regel daraus vorschlagen" not in stest and "/hook/" not in stest
     assert "stimmt nicht" in v.post("/account", data={"csrf": vt, "current": "falsch", "password": "neues-passwort-12"}).text
+    other_device, _, _ = login("leser", "leser-passwort-1")
+    assert other_device.get("/tenants", follow_redirects=False).status_code == 200
     assert "Passwort geändert" in v.post("/account", data={"csrf": vt, "current": "leser-passwort-1", "password": "neues-passwort-12"}).text
+    assert v.get("/tenants", follow_redirects=False).status_code == 200, "das eigene Gerät bleibt angemeldet"
+    assert other_device.get("/tenants", follow_redirects=False).status_code == 303, "andere Geräte sind abgemeldet"
     assert "Löschgruppen" in login("leser", "neues-passwort-12")[2]
 
     # Bearbeiter, nur Löschgruppe 1

@@ -38,6 +38,11 @@ def hash_password(password: str) -> str:
     return "scrypt$" + base64.b64encode(salt).decode() + "$" + base64.b64encode(digest).decode()
 
 
+def session_stamp(password_hash: str) -> str:
+    """Kennung des aktuellen Passworts für die Sitzung. Ein neues Passwort macht alle alten Anmeldungen ungültig."""
+    return hmac.new(SESSION_SECRET.encode(), (password_hash or "").encode(), hashlib.sha256).hexdigest()[:24]
+
+
 def verify_password(password: str, stored: str) -> bool:
     try:
         _, salt_b64, digest_b64 = stored.split("$")
